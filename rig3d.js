@@ -24,7 +24,7 @@ import {
   SphereGeometry, PlaneGeometry, RingGeometry, LatheGeometry, CylinderGeometry,
   MeshBasicMaterial, MeshPhysicalMaterial, MeshStandardMaterial, ShaderMaterial,
   Color, Vector2, Vector3, Box3, PMREMGenerator, CanvasTexture, SRGBColorSpace, NeutralToneMapping,
-  AdditiveBlending, DirectionalLight, PointLight, HemisphereLight,
+  AdditiveBlending, DoubleSide, DirectionalLight, PointLight, HemisphereLight,
   GLTFLoader, RoomEnvironment, MeshoptDecoder,
 } from './vendor/three-lite.js';
 
@@ -92,6 +92,24 @@ export async function createRig3D(canvas, url, opts = {}) {
   addLight(new DirectionalLight(0xfff1ea, 1.5), 2.4, 2.4, -4.0);             // rim, so the edges read on dark games
   addLight(new HemisphereLight(0xffffff, 0x221a1e, 0.25), 0, 1, 0);
 
+  // studio light for the polished metal: big soft panels with dark gaps between them, which is
+  // what makes chrome and gold read as polished instead of brown
+  const studio = (() => {
+    const sc = new Scene(), geo = new PlaneGeometry(1, 1);
+    const box = (c, k, x, y, z, sx, sy, sz) => {
+      const m = new Mesh(geo, new MeshBasicMaterial({ color: new Color(c).multiplyScalar(k), toneMapped: false, side: DoubleSide }));
+      m.position.set(x, y, z); m.rotation.x = Math.PI / 2; m.scale.set(sx, sz, 1); sc.add(m);
+    };
+    sc.background = new Color(0.16, 0.155, 0.15);
+    for (let i = 0; i < 6; i++) {
+      const a = (i + 0.35) / 6 * TAU, w = i % 2 ? 5.6 : 7.4;
+      const m = new Mesh(geo, new MeshBasicMaterial({ color: new Color(1, 0.98, 0.95).multiplyScalar(i % 2 ? 2.0 : 2.9), toneMapped: false, side: DoubleSide }));
+      m.position.set(Math.sin(a) * 8, 1.5, Math.cos(a) * 8); m.scale.set(w, 9, 1); m.lookAt(0, 1.5, 0); sc.add(m);
+    }
+    box(0xffffff, 3.2, 0, 9, 0, 9, 0.2, 9); box(0x2a2422, 1, 0, -6, 0, 16, 0.2, 16);
+    const t = pmrem.fromScene(sc, 0.012).texture; geo.dispose(); return t;
+  })();
+
   // ---- the model --------------------------------------------------------------------------
   const gltf = await new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(url);
   const model = gltf.scene;
@@ -142,7 +160,7 @@ export async function createRig3D(canvas, url, opts = {}) {
   // carb cap: just the stick and mushroom top (the CarbCap part), pivoting where the stick goes
   // into the red cap below it, so it can rock, twist, swirl or lift
   let capPivot = null, capRest = null;
-  const capParts = ['CarbCap'].map(part).filter(Boolean);
+  const capParts = ['CarbCap', 'CarbStem', 'CarbHoles'].map(part).filter(Boolean);
   if (capParts.length) {
     const cb = new Box3(); capParts.forEach(o => cb.expandByObject(o));
     const c = cb.getCenter(new Vector3()); c.y = cb.min.y;
@@ -196,23 +214,49 @@ export async function createRig3D(canvas, url, opts = {}) {
       greyMap.wrapS = gradMap.wrapS; greyMap.wrapT = gradMap.wrapT;
     } catch (e) { greyMap = null; }
   }
-  const glassBase = glassMat ? { transmission: glassMat.transmission, opacity: glassMat.opacity } : null;
-  if (glassMat) { glassMat.depthWrite = false; glassMat.envMapIntensity = 0.45; }
-  // clear glass: see-through in the middle, bright along the edges, like the real thing.
-  // uClear 0 leaves the glass exactly as it was (Daybreak and the tinted editions).
-  const glassU = { uClear: { value: 0 } };
-  if (glassMat) {
-    glassMat.onBeforeCompile = sh => {
-      Object.assign(sh.uniforms, glassU);
-      sh.fragmentShader = 'uniform float uClear;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
-         float gRim = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 2.2);
-         float gKeep = clamp(0.2 + 1.5 * gRim, 0.0, 1.0);
-         #ifdef USE_TRANSMISSION
-           gKeep = max(gKeep, smoothstep(0.55, 0.95, transmitted.a));   // whatever is behind the glass stays solid
-         #endif
-         gl_FragColor *= mix(1.0, gKeep, uClear);`);
-    };
+  for (const [n, k] of [['CollarGold', 1.0], ['AtomizerThreads', 1.0], ['CarbStem', 1.0]]) {
+    const o = part(n); if (o) { o.material.envMap = studio; o.material.envMapIntensity = k; }
   }
+  // Glass, drawn for a see-through window: thin where you look straight through it, dense and
+  // tinted along its edges, with studio reflections on top. How strongly it covers what's behind
+  // comes from how colored it is, so clear glass stays clear and tinted glass looks tinted.
+  const glassU = { uGlow: { value: 0 } };
+  const glassy = (m, body, edge, dark) => {
+    m.transmission = 0; m.thickness = 0; m.transparent = true; m.depthWrite = false; m.side = DoubleSide;
+    m.metalness = 0; m.roughness = 0.05; m.envMap = studio; m.envMapIntensity = 0.9; m.forceSinglePass = false;
+    m.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, glassU);
+      sh.fragmentShader = 'uniform float uGlow;\n' + sh.fragmentShader.replace('#include <opaque_fragment>', `
+         vec3 gV = normalize(vViewPosition), gN = normalize(normal);
+         float gF = 1.0 - abs(dot(gN, gV));
+         float gSat = clamp((max(max(vColor.r, vColor.g), vColor.b) - min(min(vColor.r, vColor.g), vColor.b)) * 1.15, 0.0, 1.0);
+         // A thick glass cone bends the room into upright streaks: deep color where the wall turns
+         // away, crisp white lines beside it, and nearly nothing through the middle.
+         float gX = gN.x * sign(dot(gN, gV) + 1e-4), gT = atan(gN.x, gN.z);
+         float gW = 0.05 * sin(gT * 9.0) + 0.03 * sin(gT * 21.0 + vViewPosition.y * 2.0);
+         float gAx = abs(gX) + gW;
+         float gDark = smoothstep(0.52, 0.70, gAx) * (1.0 - smoothstep(0.80, 0.90, gAx)) * (0.65 + 0.35 * sin(gT * 31.0));
+         gDark = max(gDark, 0.9 * smoothstep(0.955, 0.985, gF));
+         float gLite = exp(-pow((gX + 0.60 + gW) * 26.0, 2.0)) + 0.8 * exp(-pow((gX - 0.74 + gW) * 30.0, 2.0))
+                     + 0.75 * smoothstep(0.86, 0.91, gF) * (1.0 - smoothstep(0.93, 0.96, gF)) + 0.22 * exp(-pow((gX + 0.30) * 5.0, 2.0));
+         float gFront = gl_FrontFacing ? 1.0 : 0.5;
+         gDark *= gFront; gLite *= gFront;
+         gDark = clamp(gDark * ${dark}, 0.0, 1.0);
+         vec3 gSpec = totalSpecular * 0.7 * gFront;
+         float gSpecA = clamp(max(max(gSpec.r, gSpec.g), gSpec.b), 0.0, 1.0);
+         float gBody = ${body} * gFront * mix(0.05, 0.62, gSat);
+         float gA = clamp(max(gBody, gDark * mix(0.40, 0.85, max(gSat, ${dark} - 1.0))) , 0.0, 0.96);
+         vec3 gTint = mix(pow(vColor.rgb, vec3(1.0 + 0.35 * gSat)) * mix(1.3, 0.92, gSat), pow(vColor.rgb, vec3(2.0)) * mix(0.55, 0.80, gSat), gDark);
+         float gW2 = clamp(gLite * ${edge}, 0.0, 0.92);
+         gTint = mix(gTint, mix(vec3(1.7), vColor.rgb * vec3(1.05, 1.35, 1.9) + 0.05, gSat * 0.8), gW2 / max(gW2 + gA * (1.0 - gW2), 0.001)); gA = gW2 + gA * (1.0 - gW2);
+         float gE = clamp(max(max(totalEmissiveRadiance.r, totalEmissiveRadiance.g), totalEmissiveRadiance.b), 0.0, 1.0);
+         diffuseColor.a = clamp(gA + gSpecA * 0.85 + gE * 0.55 * uGlow, 0.0, 0.97);
+         outgoingLight = gTint * gA / max(diffuseColor.a, 0.001) + gSpec + totalEmissiveRadiance * uGlow;
+         #include <opaque_fragment>`);
+    };
+  };
+  if (glassMat) { glassy(glassMat, '1.0', '0.75', '1.0'); glass.renderOrder = 3; }
+  if (percMat) { glassy(percMat, '0.9', '1.0', '1.9'); perc.renderOrder = 2; }
   for (const [m, k] of [[glassMat, 1], [percMat, 1]]) if (m) { m.emissive = new Color(1, 1, 1); m.userData.k = k; }
   const threadsMat = threads && threads.material;
   if (threadsMat) threadsMat.emissive = new Color(0, 0, 0);
@@ -222,7 +266,7 @@ export async function createRig3D(canvas, url, opts = {}) {
   // exact, and Daybreak ("original") is the untouched model.
   const rec = {};
   for (const n of ['BaseLower', 'BaseShell', 'LightRing', 'PowerButton', 'PowerButtonIcon', 'Logo', 'CollarSeal', 'CollarGold',
-                   'AtomizerThreads', 'AtomizerSleeve', 'AtomizerStrap', 'CarbCap', 'GlassPercolator', 'Glass']) {
+                   'AtomizerThreads', 'AtomizerSeal', 'AtomizerSleeve', 'AtomizerStrap', 'CarbCap', 'CarbStem', 'GlassPercolator', 'Glass']) {
     const o = part(n), c = o && o.geometry && o.geometry.attributes.color;
     if (!c) continue;
     const m = o.material, b = new Box3().setFromObject(o), pos = o.geometry.attributes.position, v = new Vector3();
@@ -265,12 +309,12 @@ export async function createRig3D(canvas, url, opts = {}) {
     } catch (e) { sleeveGrey = null; }
     return sleeveGrey;
   }
-  let edition = null, edGrad = gradMap, edGlow = new Color(1, 0.62, 0.42), edBase = 0.22, edPerc = 0.45, edThrough = 0, edClear = 0;
+  let edition = null, edGrad = gradMap, edGlow = new Color(1, 0.62, 0.42), edBase = 0.22, edPerc = 0.45, edThrough = 0;
   function setEdition(e) {
     const orig = !e || e.original || !e.soft;
     edition = e ? e.id : null;
     if (edGrad && edGrad !== gradMap) edGrad.dispose();
-    edThrough = edClear = 0;
+    edThrough = 0;
     if (rec.BaseLower) rec.BaseLower.m.emissive.copy(rec.BaseLower.emis0);   // no glow left over from a see-through base
     if (rec.Logo) rec.Logo.m.emissiveIntensity = 1;
     if (orig) {
@@ -294,7 +338,7 @@ export async function createRig3D(canvas, url, opts = {}) {
     paint('PowerButtonIcon', ['#' + lin(base).lerp(new Color(1, 1, 1), 0.18).getHexString()]);
     paint('CollarSeal', [e.soft]);
     for (const n of ['AtomizerStrap', 'CarbCap']) paint(n, [e.soft]);
-    paint('AtomizerThreads', [e.metal]); paint('CollarGold', [e.collar || e.metal]);
+    paint('AtomizerThreads', [e.metal]); paint('CarbStem', [e.metal]); paint('AtomizerSeal', [e.seal || e.soft]); paint('CollarGold', [e.collar || e.metal]);
     // light silicone with a white logo would hide it
     const lum = c => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
     paint('Logo', [lum(ramp(e.shell.map(lin), 0.6)) > 0.5 ? '#8c9098' : '#ffffff']);
@@ -321,7 +365,6 @@ export async function createRig3D(canvas, url, opts = {}) {
     const tint = e.tint ?? 1;                                 // clear glass shouldn't look milky when it's off
     edBase = 0.03 + 0.15 * tint; edPerc = 0.08 + 0.3 * tint;
     edGlow.copy(lin(e.glow[e.glow.length - 1]));
-    edClear = 1 - tint;
     edThrough = e.translucent || 0;
   }
 
@@ -444,8 +487,6 @@ export async function createRig3D(canvas, url, opts = {}) {
     q = QUALITY[name] || QUALITY.high; qName = name;
     if ('transmissionResolutionScale' in renderer) renderer.transmissionResolutionScale = q.tScale;
     if (glassMat) {
-      glassMat.transmission = q.transmission ? glassBase.transmission : 0;
-      glassMat.transparent = !q.transmission; glassMat.opacity = q.transmission ? glassBase.opacity : 0.3;
       glassMat.needsUpdate = true;
     }
   }
@@ -561,7 +602,7 @@ export async function createRig3D(canvas, url, opts = {}) {
       }
       ringLight.color.copy(accent); ringLight.intensity = 0.35 * (s.ring + ringFlash);
       if (edThrough && rec.BaseLower) rec.BaseLower.m.emissive.copy(accent).multiplyScalar(0.3 * edThrough * (s.ring + ringFlash));   // light shows through the base
-      glassU.uClear.value = edClear * (1 - 0.75 * clamp(s.glass, 0, 1));      // fills with light during a session
+      glassU.uGlow.value = clamp(s.glass, 0, 1);                              // fills with light during a session
       const useGrad = s.editionLight && edGrad;
       for (const m of [glassMat, percMat]) {
         if (!m) continue;
