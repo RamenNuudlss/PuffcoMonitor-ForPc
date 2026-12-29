@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/overlay-3d.gif" width="300" alt="The 3D overlay mid-session: smoke rolling out of the glass, bubbles rising, the carb cap rocking">
+  <img src="docs/session-3d.webp" width="300" alt="The 3D overlay mid-session: smoke rolling out of the glass, bubbles rising, the carb cap rocking">
 </p>
 
 <h1 align="center">Puffco Monitor</h1>
@@ -25,7 +25,7 @@
 
 <br>
 
-![The dashboard mid-session, with the 3D rig, temperature gauge, live heat curve, battery and battery health](docs/dashboard.png)
+![The dashboard mid-session, with the 3D rig, temperature gauge, live heat curve, battery and battery health](docs/dashboard-3d.png)
 
 ## Features
 
@@ -60,13 +60,13 @@
 </table>
 
 <p align="center">
-  <img src="docs/overlay-3d.png" width="100%" alt="The 3D overlay from the front and the side mid-session, and sitting on its charging pad">
+  <img src="docs/overlay-views.png" width="100%" alt="The 3D overlay from the front and the side mid-session, and sitting on its charging pad">
 </p>
 
 <table>
 <tr>
 <td width="50%"><img src="docs/profiles.png" alt="Heat profiles: the 4 profiles on the rig with temperature, time, vapor and boost"></td>
-<td width="50%"><img src="docs/motion.png" alt="The 3D motion settings with the live overlay preview"></td>
+<td width="50%"><img src="docs/motion-3d.png" alt="The 3D motion settings with the live overlay preview"></td>
 </tr>
 <tr>
 <td align="center"><sub><b>Heat profiles</b>: edit what's on the rig, keep copies on your PC</sub></td>
@@ -112,7 +112,7 @@ The angle, camera height and 3D quality are on the **Rig** tab. The 3D model nee
 ## Colors
 
 <p align="center">
-  <img src="docs/colors.webp" width="100%" alt="The 3D model in all 12 Peak Pro colors">
+  <img src="docs/all-colors.webp" width="100%" alt="The 3D model in all 12 Peak Pro colors">
 </p>
 
 Daybreak, Original Black (2020), Onyx, Pearl, Desert, Flourish, Storm, Glacier, Plasma, Guardian, Indiglow and Opal, on the 3D model and in Photo mode. Pick yours on the **OBS overlay** page under **Rig**. The lights and the app's accent color follow it.
