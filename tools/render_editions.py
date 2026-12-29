@@ -33,7 +33,7 @@ window.shot = (id, view, pass) => {
   r.layout(%d, %d, %d, %d, view, 3);
   const lit = { glass: ['Glass', 'GlassPercolator'], base: ['LightRing'] }[pass];
   parts.forEach((o, i) => {
-    o.visible = pass === 'knob' ? o.name === 'CarbCap' : pass === 'rig' ? o.name !== 'CarbCap' : true;
+    o.visible = pass === 'knob' ? o.name.startsWith('Carb') : pass === 'rig' ? !o.name.startsWith('Carb') : true;
     o.material = lit ? (lit.includes(o.name) ? W : K) : real[i];
   });
   const s = { phase: 'standby', prog: 0, ring: 0.06, glass: 0, heat: 0, fill: 1, color: [1, 1, 1], editionLight: true, motion: 'still' };
