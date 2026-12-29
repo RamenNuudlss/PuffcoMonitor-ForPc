@@ -3,8 +3,8 @@ name: Build
 on:
   push:
     branches: [main]
-    tags: ["v*"]         # also makes a draft release with the exe attached
   pull_request:
+  workflow_dispatch:     # the "Run workflow" button: also makes a draft release for VERSION, for you to publish
 
 permissions:
   contents: read
@@ -13,7 +13,7 @@ jobs:
   windows:
     runs-on: windows-latest
     permissions:
-      contents: write    # lets the tag build make the draft release
+      contents: write    # lets the release step make the draft
     steps:
       # actions are pinned to the exact commit behind each version tag
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262          # v4
@@ -37,12 +37,11 @@ jobs:
           name: PuffcoMonitor
           path: PuffcoMonitor.exe
       - name: Draft release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $v = "${{ github.ref_name }}"
-          python -c "import re,sys; v=re.search(r'^VERSION = .([\d.]+)', open('puffco_monitor.py', encoding='utf-8').read(), re.M)[1]; sys.exit(0 if '$v' == 'v'+v else 'The tag does not match VERSION')"
+          $v = python -c "import re; print(re.search(r'^VERSION = .([\d.]+)', open('puffco_monitor.py', encoding='utf-8').read(), re.M)[1])"
+          gh release create "v$v" PuffcoMonitor.exe --draft --target $env:GITHUB_SHA --title "Puffco Monitor $v" --notes-file RELEASE_NOTES.md
           if ($LASTEXITCODE) { exit 1 }
-          gh release create $v PuffcoMonitor.exe --draft --title "Puffco Monitor $($v.TrimStart('v'))" --notes-file RELEASE_NOTES.md
