@@ -2,6 +2,8 @@
 import hashlib
 import io
 import json
+import shutil
+import os
 import re
 import sys
 from pathlib import Path
@@ -89,3 +91,24 @@ def test_versions_match():
     v = re.search(r'^VERSION = "([\d.]+)"', (ROOT / "puffco_monitor.py").read_text(encoding="utf-8"), re.M)[1]
     t = (ROOT / "version.txt").read_text()
     assert t.count(f"'{v}'") == 2 and f"filevers=({', '.join(v.split('.'))}, 0)" in t
+
+
+def test_update_replaces_only_our_old_model(tmp_path):
+    src = (ROOT / "puffco_monitor.py").read_text(encoding="utf-8")
+    code = src[src.index("OLD_MODELS = "):src.index("\n\n\n", src.index("def ensure_default_models"))]
+    res, mine = tmp_path / "res", tmp_path / "models"
+    (res / "models").mkdir(parents=True)
+    (res / "models" / "m.glb").write_bytes(b"new")
+    env = {"RES": res, "MODELS_DIR": mine, "hashlib": hashlib, "shutil": shutil, "os": os}
+    exec(code, env)
+    run = env["ensure_default_models"]
+    run()
+    assert (mine / "m.glb").read_bytes() == b"new"          # first run
+    (mine / "m.glb").write_bytes(b"old")
+    run()
+    assert (mine / "m.glb").read_bytes() == b"old"          # someone's own model stays
+    env["OLD_MODELS"].add(hashlib.sha256(b"old").hexdigest())
+    run()
+    assert (mine / "m.glb").read_bytes() == b"new"          # a model we shipped before is replaced
+    shipped = hashlib.sha256((ROOT / "models" / "peak_pro_hd.glb").read_bytes()).hexdigest()
+    assert shipped not in re.findall(r"[0-9a-f]{64}", code)

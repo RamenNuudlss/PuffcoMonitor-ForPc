@@ -721,14 +721,22 @@ def ensure_default_rigs():
         log.exception("copying default editions")
 
 
+# Models from earlier versions (SHA-256). An untouched copy is replaced by the new one; a model you
+# made or edited yourself never matches, so it stays. Add the outgoing model's hash when it changes.
+OLD_MODELS = {"61adc4f03f7b014e9de03156ff2f6b735d4f4708e5741aa365f308b33c28731b"}      # 2.2 - 2.3.1
+
+
 def ensure_default_models():
     src = RES / "models"
     try:
         if src.is_dir() and src.resolve() != MODELS_DIR.resolve():
             MODELS_DIR.mkdir(parents=True, exist_ok=True)
             for f in src.glob("*.glb"):
-                if not (MODELS_DIR / f.name).exists():
-                    shutil.copy2(f, MODELS_DIR / f.name)
+                have = MODELS_DIR / f.name
+                if not have.exists() or hashlib.sha256(have.read_bytes()).hexdigest() in OLD_MODELS:
+                    tmp = have.with_suffix(".tmp")
+                    shutil.copy2(f, tmp)
+                    os.replace(tmp, have)
     except OSError:
         log.exception("copying the 3D model")
 

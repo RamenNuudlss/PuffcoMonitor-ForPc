@@ -50,7 +50,7 @@
 - **Your rig as an OBS overlay** that shows standby, heating up and your session, with an info bar for temperature and battery.
 - **Smoke with a real rhythm:** a fluid-simulated cloud on each inhale, then a clear exhale and a pause, all timed the way you set it.
 - **All 12 Peak Pro colors,** from the 2020 black to Plasma.
-- **Two styles:** a photo of your edition, or an HD 3D model that spins, hops, flips and reacts as things happen.
+- **Two styles:** a photo of your edition, or a detailed 3D model with real-looking glass and metal that spins, hops, flips and reacts as things happen.
 - **Pops up when something changes,** swoops in, and stays up through the whole heat-up and session. The info bar can stay on screen by itself.
 - **Charging pad, glows, bubbles and a carb cap that moves.**
 - **Everything is adjustable** with a live preview: sizes, timings, colors, wording, animations and when it hides.
@@ -105,6 +105,8 @@ On the **OBS overlay** page, set **Rig → Style** to **3D model**. The **3D mot
 | **While it heats** | the light ring fills up around the base, races around it, or pulses |
 | **Camera** | eases in as it heats, or drifts gently like it's handheld |
 
+The model is measured from real photos of a Daybreak: the shell's sweeping grooves, tinted see-through glass with the inner cone, the ringed chamber, the joystick cap with its strap and loop, the button and the polished band. When a session starts, the glass and light ring fill with color, and bubbles rise as you hit it.
+
 The angle, camera height and 3D quality are on the **Rig** tab. The 3D model needs a lot more graphics power than the photo, so if your game or OBS stutters, set **3D quality** to **Balanced** or **Performance**.
 
 ## Colors
@@ -158,7 +160,7 @@ Everything stays on your PC, next to the app:
 | `puffco_data.json` | your rig's name and Bluetooth address, charge and session history, saved heat profiles and all settings |
 | `puffco_monitor.log` | errors, for troubleshooting |
 | `rigs/` | photo editions for the overlay |
-| `models/` | the 3D model |
+| `models/` | the 3D model. Updates replace it, unless you've put your own there |
 
 The app talks to your rig and to your own PC (`127.0.0.1`, port 8765). The one exception is the update check, which asks GitHub for the latest version at startup and once a day. You can turn it off in **Settings**.
 </details>
@@ -183,7 +185,7 @@ Options: `--minimized` starts in the tray, and `--selftest` checks that everythi
 <summary><b>How does it work?</b></summary>
 <br>
 
-The Peak Pro talks over Bluetooth Low Energy. The app unlocks a session with the rig's seed-and-key handshake, then reads values like temperature, battery and profiles. The window is a local web page (`app.html`), and the overlay (`overlay.html`) is a WebGL page that OBS loads from the same local server. The 3D style is drawn with [three.js](https://threejs.org) (MIT, bundled in `vendor/`) from `models/peak_pro_hd.glb`. Animations find the model's parts by name (`LightRing`, `Glass`, `GlassPercolator`, `CarbCap`, `AtomizerThreads`), so another model with the same part names works too.
+The Peak Pro talks over Bluetooth Low Energy. The app unlocks a session with the rig's seed-and-key handshake, then reads values like temperature, battery and profiles. The window is a local web page (`app.html`), and the overlay (`overlay.html`) is a WebGL page that OBS loads from the same local server. The 3D style is drawn with [three.js](https://threejs.org) (MIT, bundled in `vendor/`) from `models/peak_pro_hd.glb`. Animations find the model's parts by name (`LightRing`, `Glass`, `GlassPercolator`, `CarbCap`, `CarbStem`, `AtomizerThreads`), so another model with the same part names works too: save it as `models/peak_pro_hd.glb` next to the app.
 </details>
 
 ## Disclaimer
