@@ -76,7 +76,7 @@ def test_failed_swap_keeps_the_old_version(tmp_path):
 
 def test_every_color_has_pictures():
     eds = json.loads((ROOT / "editions.json").read_text(encoding="utf-8"))["editions"]
-    assert len(eds) == len({e["id"] for e in eds}) == 11
+    assert len(eds) == len({e["id"] for e in eds}) == 12
     for e in eds:
         for view in ("front", "side"):
             d = ROOT / "rigs" / f"{e['name']} ({view})"

@@ -16,6 +16,8 @@ __pycache__/
 /rigs/*
 !/rigs/Daybreak (front)/
 !/rigs/Daybreak (side)/
+!/rigs/Original Black (front)/
+!/rigs/Original Black (side)/
 !/rigs/Onyx (front)/
 !/rigs/Onyx (side)/
 !/rigs/Pearl (front)/

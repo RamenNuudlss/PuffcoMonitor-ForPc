@@ -43,5 +43,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $v = python -c "import re; print(re.search(r'^VERSION = .([\d.]+)', open('puffco_monitor.py', encoding='utf-8').read(), re.M)[1])"
-          gh release create "v$v" PuffcoMonitor.exe --draft --target $env:GITHUB_SHA --title "Puffco Monitor $v" --notes-file RELEASE_NOTES.md
+          # Run again before publishing: refresh the same draft. A published version is never touched.
+          $d = gh release list --limit 50 --json tagName,isDraft | ConvertFrom-Json | Where-Object tagName -eq "v$v"
+          if ($d -and -not $d.isDraft) { Write-Error "v$v is already published. Raise VERSION first."; exit 1 }
+          if ($d) {
+            gh release upload "v$v" PuffcoMonitor.exe --clobber
+            if ($LASTEXITCODE) { exit 1 }
+            gh release edit "v$v" --draft --target $env:GITHUB_SHA --notes-file RELEASE_NOTES.md
+          } else {
+            gh release create "v$v" PuffcoMonitor.exe --draft --target $env:GITHUB_SHA --title "Puffco Monitor $v" --notes-file RELEASE_NOTES.md
+          }
           if ($LASTEXITCODE) { exit 1 }

@@ -49,7 +49,7 @@
 
 - **Your rig as an OBS overlay** that shows standby, heating up and your session, with an info bar for temperature and battery.
 - **Smoke with a real rhythm:** a fluid-simulated cloud on each inhale, then a clear exhale and a pause, all timed the way you set it.
-- **All 11 Peak Pro colors,** from Onyx to Plasma.
+- **All 12 Peak Pro colors,** from the 2020 black to Plasma.
 - **Two styles:** a photo of your edition, or an HD 3D model that spins, hops, flips and reacts as things happen.
 - **Pops up when something changes,** swoops in, and stays up through the whole heat-up and session. The info bar can stay on screen by itself.
 - **Charging pad, glows, bubbles and a carb cap that moves.**
@@ -110,10 +110,10 @@ The angle, camera height and 3D quality are on the **Rig** tab. The 3D model nee
 ## Colors
 
 <p align="center">
-  <img src="docs/colors.webp" width="100%" alt="The 3D model in all 11 Peak Pro colors">
+  <img src="docs/colors.webp" width="100%" alt="The 3D model in all 12 Peak Pro colors">
 </p>
 
-Daybreak, Onyx, Pearl, Desert, Flourish, Storm, Glacier, Plasma, Guardian, Indiglow and Opal, on the 3D model and in Photo mode. Pick yours on the **OBS overlay** page under **Rig**. The lights and the app's accent color follow it.
+Daybreak, Original Black (2020), Onyx, Pearl, Desert, Flourish, Storm, Glacier, Plasma, Guardian, Indiglow and Opal, on the 3D model and in Photo mode. Pick yours on the **OBS overlay** page under **Rig**. The lights and the app's accent color follow it.
 
 Colors are matched by eye to product photos, and every color uses the Peak Pro 3DXL shape, so special-edition glass isn't modeled. In Photo mode, Daybreak is a real photo and the others are drawn from the 3D model. To tweak a color, edit `editions.json` and run `python tools/render_editions.py`.
 
