@@ -35,11 +35,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-VERSION = "2.3.1"
+VERSION = "2.4.0"
 FROZEN = getattr(sys, "frozen", False)
 RES = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))          # files bundled with the app
 HERE = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).resolve().parent   # your data
 sys.path.insert(0, str(RES))
+
+import updates  # noqa: E402 - bundled next to this file
 
 log = logging.getLogger("puffco")
 try:
@@ -477,6 +479,11 @@ class SessionTracker:
 # --------------------------------------------------------------- overlay ---
 RIGS_DIR = HERE / "rigs"
 MODELS_DIR = HERE / "models"          # 3D model(s) for the overlay's 3D style
+try:
+    EDITIONS = json.loads((RES / "editions.json").read_text(encoding="utf-8"))["editions"]
+except (OSError, ValueError, KeyError):
+    log.exception("editions.json")
+    EDITIONS = [{"id": "daybreak", "name": "Daybreak", "accent": "#ff8a9a"}]
 OVERLAY_DEFAULTS = {
     # rig
     "style": "photo", "q3d": "high", "view3d": "front", "tilt3d": 8, "model3d": "peak_pro_hd.glb",
@@ -485,7 +492,7 @@ OVERLAY_DEFAULTS = {
     "ev_heat": "spin", "ev_ready": "hop", "ev_full": "spin2", "ev_connect": "hop",
     "cap_style": "rock_twist", "tilt_hit": True, "tilt_amt": 1.0, "hit_shake": False, "ring_heat": "fill",
     "push_in": True, "drift": False,
-    "edition": "", "rig_scale": 1.0, "offline_mode": "dim", "reflection": True, "shadow": True, "pad": True,
+    "edition": "", "edition3d": "daybreak", "rig_scale": 1.0, "offline_mode": "dim", "reflection": True, "shadow": True, "pad": True,
     "knob_anim": True, "knob_amount": 1.0, "bubbles": True,
     # vapor
     "smoke": "session", "inhale": 10.0, "exhale": 4.0, "wait": 1.0, "first_delay": 0.5,
@@ -526,6 +533,7 @@ OV_PAGES = [
          "text": "The 3D model is sharper and moves in real 3D, but it needs a lot more graphics power than the photo. "
                  "If your game or OBS starts to stutter, lower the 3D quality below or switch back to Photo."},
         {"k": "edition", "t": "edition", "label": "Edition", "when": STYLE_PHOTO},
+        {"k": "edition3d", "t": "choice", "label": "Color", "when": STYLE_3D, "opts": {e["name"]: e["id"] for e in EDITIONS}},
         {"k": "rig_scale", "t": "pct", "label": "Size", "lo": 50, "hi": 150},
         {"k": "offline_mode", "t": "choice", "label": "When disconnected",
          "opts": {"Dim it": "dim", "Hide it": "hide", "Show it like normal": "normal"}},
@@ -667,7 +675,7 @@ for _title, _fields in OV_PAGES:
 APP_DEFAULTS = {"auto_reconnect": True, "notify": True, "notify_ready": True, "notify_full": True,
                 "notify_low": True, "low_pct": 15, "units": "F", "on_top": False,
                 "startup": False, "start_min": True, "close_to_tray": True,
-                "dash_style": "photo", "dash_q3d": "balanced"}
+                "dash_style": "photo", "dash_q3d": "balanced", "check_updates": True}
 NOTIFY = ("notify", True)
 APP_FIELDS = [
     {"t": "head", "label": "Connection"},
@@ -691,6 +699,9 @@ APP_FIELDS = [
      "opts": {"Keeps it running in the tray": True, "Quits Puffco Monitor": False}},
     {"k": "startup", "t": "bool", "label": "Start Puffco Monitor when Windows starts"},
     {"k": "start_min", "t": "bool", "label": "Start it quietly in the tray", "when": ("startup", True)},
+    {"t": "head", "label": "Updates"},
+    {"k": "check_updates", "t": "bool", "label": "Check for updates automatically"},
+    {"t": "buttons", "items": [["Check for updates now", "check_update"]]},
     {"t": "head", "label": "Data"},
     {"t": "buttons", "items": [("Clear charge history", "clear_charges"), ("Clear session history", "clear_sessions"),
                                ("Reset all overlay settings", "reset_overlay"), ("Open the Puffco folder", "open_folder")]},
@@ -887,6 +898,8 @@ class OverlayServer:
                                                "light_presets": LIGHT_PRESETS})
                     if path == "/state":
                         return self.send(200, json.dumps(app.overlay_state()).encode(), "application/json")
+                    if path == "/editions.json":
+                        return self.send(200, (RES / "editions.json").read_bytes(), "application/json; charset=utf-8")
                     if path == "/rig3d.js":
                         return self.send(200, (RES / "rig3d.js").read_bytes(), "text/javascript; charset=utf-8")
                     if path.startswith("/vendor/"):
@@ -1189,6 +1202,7 @@ class Core:
         self.quitting = False
         self._save_timer = None
         self._accent_cache = (None, None)
+        self.update, self.update_state = None, {"phase": "idle"}
         ensure_default_rigs()
         ensure_default_models()
         eds = list_editions()
@@ -1197,6 +1211,7 @@ class Core:
         self.server = OverlayServer(self)
         self.worker = Worker(self.q) if BleakClient is not None else None
         threading.Thread(target=self._pump, daemon=True).start()
+        threading.Thread(target=self._update_loop, daemon=True).start()
         if not self.server.port:
             self.set_status("Couldn't start the overlay server - ports 8765-8770 are all in use.")
         if self.cfg["startup"]:
@@ -1353,6 +1368,8 @@ class Core:
                     "settings": dict(self.ov, units=self.cfg["units"])}
 
     def edition_accent(self):
+        if self.ov.get("style") == "3d":
+            return next((e["accent"] for e in EDITIONS if e["id"] == self.ov.get("edition3d")), "#ff8a9a")
         name = self.ov.get("edition")
         if self._accent_cache[0] != name:
             try:
@@ -1361,6 +1378,90 @@ class Core:
                 acc = None
             self._accent_cache = (name, acc)
         return self._accent_cache[1] or "#ff8a9a"
+
+    def match_editions(self, changed):
+        """Photo and 3D have their own list, so picking a color in one picks it in the other too."""
+        if changed == "edition3d":
+            name = next((e["name"] for e in EDITIONS if e["id"] == self.ov["edition3d"]), None)
+            view = "front" if str(self.ov.get("edition")).endswith("(front)") else "side"
+            if name and f"{name} ({view})" in list_editions():
+                self.ov["edition"] = f"{name} ({view})"
+        elif changed == "edition":
+            hit = next((e["id"] for e in EDITIONS
+                        if self.ov["edition"] in (f"{e['name']} (front)", f"{e['name']} (side)")), None)
+            if hit:
+                self.ov["edition3d"] = hit
+
+    # -- updates -------------------------------------------------------------------
+    def _update_loop(self):
+        """Look for a new version at startup, then once a day."""
+        time.sleep(4)
+        while not self.quitting:
+            if self.cfg.get("check_updates", True) and not os.environ.get("PUFFCO_NO_UPDATE_CHECK"):
+                self.look_for_update()
+            time.sleep(24 * 3600)
+
+    def look_for_update(self, asked=False):
+        """Ask GitHub. Quiet unless you pressed the button."""
+        with self.lock:
+            if self.update_state["phase"] in ("checking", "downloading", "installing"):
+                return
+            self.update_state = {"phase": "checking"}
+        found, error = None, None
+        try:
+            found = updates.check(VERSION)
+        except Exception as e:
+            error = "Couldn't reach GitHub to check for updates."
+            log.info("update check: %r", e)
+        with self.lock:
+            self.update_state = {"phase": "idle"}
+            if not error:
+                self.update = found
+            new = bool(found) and self.data["settings"].get("update_told") != found["version"]
+            if asked:
+                self.set_status(error or (f"Puffco Monitor {found['version']} is available." if found
+                                          else f"You have the latest version ({VERSION})."))
+        if new and not asked:
+            self.alert("Puffco Monitor update", f"Version {found['version']} is ready. Open the app to update.", "update")
+
+    def install_update(self):
+        with self.lock:
+            u = self.update
+            if not u:
+                return {"ok": False, "error": "There's no update to install."}
+            if not (u["asset"] and updates.can_install()):
+                webbrowser.open(u["url"])
+                return {"ok": True}
+            if self.link == "connected" and self.phase.phase in ("heating", "active"):
+                return {"ok": False, "error": "Finish your session first. Updating disconnects the rig for a few seconds."}
+            if self.update_state["phase"] in ("downloading", "installing"):
+                return {"ok": True}
+            self.update_state = {"phase": "downloading", "progress": 0}
+        threading.Thread(target=self._install, args=(u,), daemon=True).start()
+        return {"ok": True}
+
+    def _install(self, u):
+        exe = Path(sys.executable).resolve()
+        swapped = False
+        try:
+            new = updates.download(u["asset"], exe, lambda p: self.update_state.update(progress=round(p, 3)))
+            self.update_state = {"phase": "installing"}
+            updates.swap(new, exe)
+            swapped = True
+            updates.launch(exe, hidden=not (self.ui and self.ui.visible))
+        except Exception as e:
+            log.exception("update failed")
+            if swapped:
+                try:
+                    updates.unswap(exe)
+                except OSError:
+                    log.exception("putting the old version back failed")
+            self.update_state = {"phase": "error", "message": str(e) if isinstance(e, RuntimeError)
+                                 else "The update didn't work. You can download it from GitHub instead."}
+            return
+        time.sleep(0.8)                    # let the window show "Restarting" first
+        if self.ui:
+            self.ui.quit()
 
     # -- what the app window shows -----------------------------------------------
     def snapshot(self):
@@ -1408,6 +1509,9 @@ class Core:
                 "url": self.server.url, "preview": self.preview,
                 "log": list(self.log)[-400:], "bleak": self.worker is not None,
                 "folder": str(HERE), "version": VERSION, "frozen": FROZEN,
+                "update": {"version": self.update["version"], "told": self.data["settings"].get("update_told") == self.update["version"],
+                           "installs": bool(self.update["asset"]) and updates.can_install()} if self.update else None,
+                "update_state": dict(self.update_state),
                 "window": bool(self.ui and self.ui.window),
             }
 
@@ -1474,17 +1578,26 @@ class Core:
                 self.data["sessions"] = []
                 save_data(self.data)
             elif a == "reset_overlay":
-                ed = self.ov.get("edition")
+                ed, ed3 = self.ov.get("edition"), self.ov.get("edition3d")
                 self.ov.clear()
-                self.ov.update(OVERLAY_DEFAULTS, edition=ed)
+                self.ov.update(OVERLAY_DEFAULTS, edition=ed, edition3d=ed3)
                 self.save_settings()
             elif a == "reset_keys":
                 for k in args.get("keys", []):
-                    if k in OVERLAY_DEFAULTS and k != "edition":
+                    if k in OVERLAY_DEFAULTS and k not in ("edition", "edition3d"):
                         self.ov[k] = OVERLAY_DEFAULTS[k]
                     elif k in APP_DEFAULTS:
                         self.cfg[k] = APP_DEFAULTS[k]
                 self.apply_cfg(None)
+                self.save_settings()
+            elif a == "check_update":
+                threading.Thread(target=self.look_for_update, args=(True,), daemon=True).start()
+            elif a == "install_update":
+                return self.install_update()
+            elif a == "open_update":
+                webbrowser.open(self.update["url"] if self.update else updates.RELEASES_PAGE)
+            elif a == "update_told" and self.update:      # the pop-up was shown; don't show it again for this version
+                self.data["settings"]["update_told"] = self.update["version"]
                 self.save_settings()
             elif a == "open_folder":
                 open_path(HERE)
@@ -1516,6 +1629,7 @@ class Core:
             for k, v in changes.items():
                 if k in OVERLAY_DEFAULTS:
                     self.ov[k] = v
+                    self.match_editions(k)
                 elif k == "ov_custom":
                     self.ov_custom = str(v)
             self.save_soon()
@@ -1569,7 +1683,8 @@ class Core:
     def save_settings(self):
         with self.lock:
             self._save_timer = None
-            self.data["settings"] = dict(self.cfg, overlay=dict(self.ov), overlay_custom=self.ov_custom)
+            self.data["settings"] = dict(self.cfg, overlay=dict(self.ov), overlay_custom=self.ov_custom,
+                                         update_told=self.data["settings"].get("update_told"))
             save_data(self.data)
 
     def save_soon(self):
@@ -1640,6 +1755,7 @@ class Host:
 
     def __init__(self, core, hidden):
         self.core, self.hidden = core, hidden
+        self.visible = not hidden
         core.ui = self
         self.url = f"http://127.0.0.1:{core.server.port}/app"
         self.window = self.icon = None
@@ -1691,6 +1807,7 @@ class Host:
         """Let the page know when it's out of sight, so the 3D views stop drawing (a hidden
         WebView2 window keeps rendering otherwise)."""
         try:
+            self.visible = visible
             if self.window is not None:
                 self.window.evaluate_js(f"window.appVisible && window.appVisible({'true' if visible else 'false'})")
         except Exception:
@@ -1783,6 +1900,8 @@ class Host:
         menu = pystray.Menu(
             pystray.MenuItem("Open Puffco Monitor", lambda: self.show(), default=True),
             pystray.MenuItem(lambda item: self.tray_status(), None, enabled=False),
+            pystray.MenuItem(lambda item: f"Update to {c.update['version']}" if c.update else "",
+                             lambda: self.show(), visible=lambda item: bool(c.update)),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(lambda item: "Disconnect" if c.link != "off" else "Connect",
                              lambda: c.do("toggle_connect")),
@@ -1804,8 +1923,9 @@ class Host:
         last = None
         while not self.done.wait(2):
             s = self.tray_status()
-            if s != last and self.icon:
-                last = s
+            now = (s, c_update["version"] if (c_update := self.core.update) else None)
+            if now != last and self.icon:
+                last = now
                 try:
                     self.icon.title = f"Puffco Monitor - {s}"
                     self.icon.update_menu()
@@ -1840,13 +1960,13 @@ def selftest():
     """Used when building: checks every bundled piece imports, then exits."""
     out = []
     for mod in ("bleak", "bleak.backends.winrt.client", "bleak.backends.winrt.scanner", "winrt.windows.devices.bluetooth",
-                "webview", "clr_loader", "pystray", "PIL.Image", "numpy", "add_rig"):
+                "webview", "clr_loader", "pystray", "PIL.Image", "numpy", "add_rig", "updates"):
         try:
             __import__(mod)
             out.append(f"ok   {mod}")
         except Exception as e:
             out.append(f"FAIL {mod}: {e!r}")
-    for f in ("app.html", "overlay.html", "icon.png", "icon.ico", "rig3d.js", "vendor/three-lite.js", "models/peak_pro_hd.glb"):
+    for f in ("app.html", "overlay.html", "icon.png", "icon.ico", "rig3d.js", "editions.json", "vendor/three-lite.js", "models/peak_pro_hd.glb"):
         out.append(f"{'ok  ' if (RES / f).is_file() else 'MISS'} {f}")
     (HERE / "selftest.txt").write_text("\n".join(out))
 
@@ -1855,10 +1975,16 @@ def main():
     args = sys.argv[1:]
     if "--selftest" in args:
         return selftest()
+    if "--updated" in args:                # just updated: wait for the old version to close
+        end = time.time() + 25
+        while find_running() and time.time() < end:
+            time.sleep(0.4)
     port = find_running()
     if port:
         poke_running(port)
         return
+    if FROZEN:
+        threading.Thread(target=updates.cleanup, args=(Path(sys.executable).resolve(),), daemon=True).start()
     core = Core()
     hidden = "--minimized" in args or ("--startup" in args and core.cfg.get("start_min"))
     Host(core, hidden).run()

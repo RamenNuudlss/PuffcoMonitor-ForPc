@@ -49,6 +49,7 @@
 
 - **Your rig as an OBS overlay** that shows standby, heating up and your session, with an info bar for temperature and battery.
 - **Smoke with a real rhythm:** a fluid-simulated cloud on each inhale, then a clear exhale and a pause, all timed the way you set it.
+- **All 11 Peak Pro colors,** from Onyx to Plasma.
 - **Two styles:** a photo of your edition, or an HD 3D model that spins, hops, flips and reacts as things happen.
 - **Pops up when something changes,** swoops in, and stays up through the whole heat-up and session. The info bar can stay on screen by itself.
 - **Charging pad, glows, bubbles and a carb cap that moves.**
@@ -82,6 +83,8 @@
 
 Closing the window keeps it running in the tray. Right-click the tray icon to connect, copy the overlay link, turn **Start with Windows** on or off, or quit.
 
+When a new version is out, the app shows a pop-up and an **Update** button in the sidebar. It downloads the new version, checks it and restarts. Your data stays.
+
 ## Add it to OBS
 
 1. Add a **Browser** source.
@@ -103,6 +106,16 @@ On the **OBS overlay** page, set **Rig → Style** to **3D model**. The **3D mot
 | **Camera** | eases in as it heats, or drifts gently like it's handheld |
 
 The angle, camera height and 3D quality are on the **Rig** tab. The 3D model needs a lot more graphics power than the photo, so if your game or OBS stutters, set **3D quality** to **Balanced** or **Performance**.
+
+## Colors
+
+<p align="center">
+  <img src="docs/colors.webp" width="100%" alt="The 3D model in all 11 Peak Pro colors">
+</p>
+
+Daybreak, Onyx, Pearl, Desert, Flourish, Storm, Glacier, Plasma, Guardian, Indiglow and Opal, on the 3D model and in Photo mode. Pick yours on the **OBS overlay** page under **Rig**. The lights and the app's accent color follow it.
+
+Colors are matched by eye to product photos, and every color uses the Peak Pro 3DXL shape, so special-edition glass isn't modeled. In Photo mode, Daybreak is a real photo and the others are drawn from the 3D model. To tweak a color, edit `editions.json` and run `python tools/render_editions.py`.
 
 ## Your own edition
 
@@ -147,7 +160,7 @@ Everything stays on your PC, next to the app:
 | `rigs/` | photo editions for the overlay |
 | `models/` | the 3D model |
 
-The app only talks to your rig and to your own PC (`127.0.0.1`, port 8765).
+The app talks to your rig and to your own PC (`127.0.0.1`, port 8765). The one exception is the update check, which asks GitHub for the latest version at startup and once a day. You can turn it off in **Settings**.
 </details>
 
 <details>

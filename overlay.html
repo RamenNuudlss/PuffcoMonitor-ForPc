@@ -134,7 +134,7 @@ const DEF = {
   spin_slow_speed: 1, spin_fast_speed: 1, spin_dir: 1, motion_amt: 1,
   ev_heat: 'spin', ev_ready: 'hop', ev_full: 'spin2', ev_connect: 'hop',
   cap_style: 'rock_twist', tilt_hit: true, tilt_amt: 1, hit_shake: false, ring_heat: 'fill', push_in: true, drift: false,
-  edition: '', rig_scale: 1, offline_mode: 'dim', reflection: true, shadow: true, pad: true,
+  edition: '', edition3d: 'daybreak', rig_scale: 1, offline_mode: 'dim', reflection: true, shadow: true, pad: true,
   knob_anim: true, knob_amount: 1, bubbles: true,
   smoke: 'session', inhale: 10, exhale: 4, wait: 1, first_delay: 0.5,
   smoke_amount: 1, smoke_size: 1, smoke_speed: 1, smoke_swirl: 1, smoke_linger: 1,
@@ -276,9 +276,17 @@ function resize() {
 addEventListener('resize', resize);
 
 // ============================================================ 3D model ===
+let r3Eds = null;
 let r3 = null, r3Loading = null, r3Failed = false;
 const want3d = () => S('style') === '3d' && !r3Failed;
 const SERVER = HTTP ? BASE : (BASE || 'http://127.0.0.1:8765');
+function color3d() {
+  if (!r3 || !r3Eds) return;
+  const e = r3Eds.find(x => x.id === S('edition3d')) || r3Eds[0];
+  if (r3.edition !== e.id) r3.setEdition(e);
+  RIG3D.accent = e.accent;
+  applyLight();
+}
 function ensure3d() {
   if (r3 || r3Loading || r3Failed) return;
   r3Loading = (async () => {
@@ -286,6 +294,8 @@ function ensure3d() {
       const mod = await import(SERVER + '/rig3d.js');
       const model = SERVER + '/models/' + encodeURIComponent(String(S('model3d') || DEF.model3d));
       r3 = await mod.createRig3D($('rig3d'), model, { quality: String(S('q3d')) });
+      r3Eds = await mod.loadEditions();
+      color3d();
       layout();
     } catch (e) {
       console.warn('3D model unavailable - using the photo instead:', e);
@@ -352,6 +362,7 @@ async function applySettings() {
     applyLight();
     ensure3d();
     if (r3 && r3.quality !== S('q3d')) r3.setQuality(String(S('q3d')));
+    color3d();
   } else {
     if (rig === RIG3D) { rig = null; loaded = null; }
     applyLight();

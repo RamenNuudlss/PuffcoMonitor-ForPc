@@ -5,6 +5,8 @@ selftest.txt
 
 # Builds
 *.exe
+*.exe.new
+*.exe.old
 build/
 dist/
 __pycache__/
@@ -14,4 +16,24 @@ __pycache__/
 /rigs/*
 !/rigs/Daybreak (front)/
 !/rigs/Daybreak (side)/
+!/rigs/Onyx (front)/
+!/rigs/Onyx (side)/
+!/rigs/Pearl (front)/
+!/rigs/Pearl (side)/
+!/rigs/Desert (front)/
+!/rigs/Desert (side)/
+!/rigs/Flourish (front)/
+!/rigs/Flourish (side)/
+!/rigs/Storm (front)/
+!/rigs/Storm (side)/
+!/rigs/Glacier (front)/
+!/rigs/Glacier (side)/
+!/rigs/Plasma (front)/
+!/rigs/Plasma (side)/
+!/rigs/Guardian (front)/
+!/rigs/Guardian (side)/
+!/rigs/Indiglow (front)/
+!/rigs/Indiglow (side)/
+!/rigs/Opal (front)/
+!/rigs/Opal (side)/
 /rigs/_upload_*

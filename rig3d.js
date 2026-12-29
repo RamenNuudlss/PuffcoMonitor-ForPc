@@ -63,6 +63,13 @@ function radialTexture(stops, size = 128) {
   const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace; return t;
 }
 
+let editionList = null;
+/* the Peak Pro colors in editions.json, by id */
+export async function loadEditions() {
+  if (!editionList) editionList = (await (await fetch(new URL('./editions.json', import.meta.url))).json()).editions;
+  return editionList;
+}
+
 export async function createRig3D(canvas, url, opts = {}) {
   const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: true,
                                        powerPreference: 'high-performance' });
@@ -191,9 +198,132 @@ export async function createRig3D(canvas, url, opts = {}) {
   }
   const glassBase = glassMat ? { transmission: glassMat.transmission, opacity: glassMat.opacity } : null;
   if (glassMat) { glassMat.depthWrite = false; glassMat.envMapIntensity = 0.45; }
+  // clear glass: see-through in the middle, bright along the edges, like the real thing.
+  // uClear 0 leaves the glass exactly as it was (Daybreak and the tinted editions).
+  const glassU = { uClear: { value: 0 } };
+  if (glassMat) {
+    glassMat.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, glassU);
+      sh.fragmentShader = 'uniform float uClear;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
+         float gRim = pow(1.0 - abs(dot(normalize(normal), normalize(vViewPosition))), 2.2);
+         float gKeep = clamp(0.2 + 1.5 * gRim, 0.0, 1.0);
+         #ifdef USE_TRANSMISSION
+           gKeep = max(gKeep, smoothstep(0.55, 0.95, transmitted.a));   // whatever is behind the glass stays solid
+         #endif
+         gl_FragColor *= mix(1.0, gKeep, uClear);`);
+    };
+  }
   for (const [m, k] of [[glassMat, 1], [percMat, 1]]) if (m) { m.emissive = new Color(1, 1, 1); m.userData.k = k; }
   const threadsMat = threads && threads.material;
   if (threadsMat) threadsMat.emissive = new Color(0, 0, 0);
+
+  // ---- editions: recolor the model's parts from editions.json ----------------------------------
+  // Everything is worked out from the model as it was loaded, so switching back and forth is
+  // exact, and Daybreak ("original") is the untouched model.
+  const rec = {};
+  for (const n of ['BaseLower', 'BaseShell', 'LightRing', 'PowerButton', 'PowerButtonIcon', 'Logo', 'CollarSeal', 'CollarGold',
+                   'AtomizerThreads', 'AtomizerSleeve', 'AtomizerStrap', 'CarbCap', 'GlassPercolator', 'Glass']) {
+    const o = part(n), c = o && o.geometry && o.geometry.attributes.color;
+    if (!c) continue;
+    const m = o.material, b = new Box3().setFromObject(o), pos = o.geometry.attributes.position, v = new Vector3();
+    const ty = new Float32Array(pos.count), tz = new Float32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld);
+      ty[i] = (v.y - b.min.y) / Math.max(1e-6, b.max.y - b.min.y); tz[i] = (v.z - b.min.z) / Math.max(1e-6, b.max.z - b.min.z);
+    }
+    rec[n] = { o, m, ty, tz, color0: c, metal0: m.metalness, rough0: m.roughness, map0: m.map, sheen0: m.sheenColor && m.sheenColor.clone(),
+               atten0: m.attenuationColor && m.attenuationColor.clone(), emis0: m.emissive && m.emissive.clone() };
+  }
+  const lin = h => new Color(h);                              // hex colors are converted to linear by three.js
+  const ramp = (stops, t) => {
+    const x = clamp(t, 0, 1) * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x));
+    return stops.length === 1 ? stops[0].clone() : stops[i].clone().lerp(stops[i + 1], x - i);
+  };
+  function paint(n, hexes, axis) {
+    const r = rec[n]; if (!r) return;
+    // full-precision colors: the model's 8-bit ones are too coarse for near-black
+    const src = r.color0.clone(), size = src.itemSize, stops = hexes.map(lin), t = axis === 'z' ? r.tz : r.ty;
+    const attr = new src.constructor(new Float32Array(src.count * size).fill(1), size);
+    for (let i = 0; i < attr.count; i++) { const c = ramp(stops, t[i]); attr.setXYZ(i, c.r, c.g, c.b); }
+    r.o.geometry.setAttribute('color', attr);
+  }
+  // the sleeve's texture is red with darker lettering: keep the shading, drop the red
+  let sleeveGrey = null;
+  function greySleeve() {
+    const t = rec.AtomizerSleeve && rec.AtomizerSleeve.map0;
+    if (sleeveGrey || !t || !t.image) return sleeveGrey;
+    try {
+      const im = t.image, c = document.createElement('canvas'); c.width = im.width; c.height = im.height;
+      const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height), px = d.data; let sum = 0;
+      for (let i = 0; i < px.length; i += 4) sum += px[i];
+      const avg = sum / (px.length / 4);
+      for (let i = 0; i < px.length; i += 4) px[i] = px[i + 1] = px[i + 2] = Math.min(255, 235 * px[i] / avg);
+      g.putImageData(d, 0, 0);
+      sleeveGrey = new CanvasTexture(c); sleeveGrey.colorSpace = SRGBColorSpace; sleeveGrey.flipY = t.flipY;
+      sleeveGrey.wrapS = t.wrapS; sleeveGrey.wrapT = t.wrapT; sleeveGrey.anisotropy = t.anisotropy;
+    } catch (e) { sleeveGrey = null; }
+    return sleeveGrey;
+  }
+  let edition = null, edGrad = gradMap, edGlow = new Color(1, 0.62, 0.42), edBase = 0.22, edPerc = 0.45, edThrough = 0, edClear = 0;
+  function setEdition(e) {
+    const orig = !e || e.original || !e.soft;
+    edition = e ? e.id : null;
+    if (edGrad && edGrad !== gradMap) edGrad.dispose();
+    edThrough = edClear = 0;
+    if (rec.BaseLower) rec.BaseLower.m.emissive.copy(rec.BaseLower.emis0);   // no glow left over from a see-through base
+    if (rec.Logo) rec.Logo.m.emissiveIntensity = 1;
+    if (orig) {
+      for (const n in rec) {
+        const r = rec[n];
+        r.o.geometry.setAttribute('color', r.color0);
+        if (n === 'LightRing') continue;                      // has its own material, see above
+        r.m.metalness = r.metal0; r.m.roughness = r.rough0; r.m.map = r.map0;
+        if (r.sheen0) r.m.sheenColor.copy(r.sheen0);
+        if (r.atten0) r.m.attenuationColor.copy(r.atten0);
+        r.m.needsUpdate = true;
+      }
+      if (ringMat) ringMat.color.set(0x1a1a20);
+      edGrad = gradMap; edGlow.setRGB(1, 0.62, 0.42); edBase = 0.22; edPerc = 0.45;
+      return;
+    }
+    const base = e.base || e.soft;
+    paint('BaseLower', [base]);
+    paint('BaseShell', e.shell, e.axis);
+    for (const n of ['PowerButton']) paint(n, [base]);
+    paint('PowerButtonIcon', ['#' + lin(base).lerp(new Color(1, 1, 1), 0.18).getHexString()]);
+    paint('CollarSeal', [e.soft]);
+    for (const n of ['AtomizerStrap', 'CarbCap']) paint(n, [e.soft]);
+    paint('AtomizerThreads', [e.metal]); paint('CollarGold', [e.collar || e.metal]);
+    // light silicone with a white logo would hide it
+    const lum = c => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    paint('Logo', [lum(ramp(e.shell.map(lin), 0.6)) > 0.5 ? '#8c9098' : '#ffffff']);
+    if (rec.Logo) rec.Logo.m.emissiveIntensity = lum(ramp(e.shell.map(lin), 0.6)) > 0.5 ? 0 : 1;
+    const sl = rec.AtomizerSleeve;
+    if (sl) { sl.m.map = greySleeve() || sl.map0; paint('AtomizerSleeve', [e.soft]); sl.m.needsUpdate = true; }
+    for (const n of ['BaseLower', 'BaseShell', 'AtomizerSleeve', 'AtomizerStrap', 'CarbCap']) {
+      const r = rec[n]; if (!r || !r.sheen0) continue;        // soft highlight in the part's own color
+      r.m.sheenColor.copy(lin(n === 'BaseShell' ? e.shell[e.shell.length - 1] : n === 'BaseLower' ? base : e.soft)).multiplyScalar(0.3);
+    }
+    if (rec.BaseShell) { rec.BaseShell.m.metalness = e.shellMetal ?? 0; rec.BaseShell.m.roughness = e.shellRough ?? rec.BaseShell.rough0; }
+    if (ringMat) ringMat.color.copy(lin(e.ring || '#1a1a20')).multiplyScalar(0.55);
+    // glass: tint in the vertex colors, and a glow gradient for "match edition"
+    paint('Glass', [...e.glass].reverse()); paint('GlassPercolator', [...e.glass].reverse());
+    if (rec.Glass && rec.Glass.atten0) rec.Glass.m.attenuationColor.copy(lin(e.glass[0])).lerp(new Color(1, 1, 1), 0.5);
+    if (gradMap) {
+      const c = document.createElement('canvas'); c.width = 4; c.height = 256;
+      const g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 256);
+      e.glow.forEach((h, i) => gr.addColorStop(e.glow.length > 1 ? i / (e.glow.length - 1) : 0, h));
+      g.fillStyle = gr; g.fillRect(0, 0, 4, 256);
+      edGrad = new CanvasTexture(c); edGrad.colorSpace = SRGBColorSpace; edGrad.flipY = gradMap.flipY;
+      edGrad.wrapS = gradMap.wrapS; edGrad.wrapT = gradMap.wrapT;
+    }
+    const tint = e.tint ?? 1;                                 // clear glass shouldn't look milky when it's off
+    edBase = 0.03 + 0.15 * tint; edPerc = 0.08 + 0.3 * tint;
+    edGlow.copy(lin(e.glow[e.glow.length - 1]));
+    edClear = 1 - tint;
+    edThrough = e.translucent || 0;
+  }
 
   // lights that live inside the rig
   const glassLight = new PointLight(0xffffff, 0, 1.6 * MH, 2), heatLight = new PointLight(HEAT, 0, 1.2 * MH, 2);
@@ -323,6 +453,9 @@ export async function createRig3D(canvas, url, opts = {}) {
 
   return {
     MH, get quality() { return qName; }, setQuality,
+    /* recolor the model: an entry from editions.json (null = the model's own colors) */
+    get edition() { return edition; }, setEdition,
+    model,                                                  // tools/render_editions.py draws the photo-style pictures from it
     /* play a reaction now: spin, spin2, hop, hopspin, flip, shake or nod */
     react(kind) { play(kind); },
     /* size the canvas (device pixels) and say where the tip and base must land, in canvas pixels */
@@ -427,15 +560,17 @@ export async function createRig3D(canvas, url, opts = {}) {
         ringU.uChase.value = heating && rh === 'chase' ? (T * (0.45 + 0.9 * s.prog)) % 1 : -1;
       }
       ringLight.color.copy(accent); ringLight.intensity = 0.35 * (s.ring + ringFlash);
-      const useGrad = s.editionLight && gradMap;
+      if (edThrough && rec.BaseLower) rec.BaseLower.m.emissive.copy(accent).multiplyScalar(0.3 * edThrough * (s.ring + ringFlash));   // light shows through the base
+      glassU.uClear.value = edClear * (1 - 0.75 * clamp(s.glass, 0, 1));      // fills with light during a session
+      const useGrad = s.editionLight && edGrad;
       for (const m of [glassMat, percMat]) {
         if (!m) continue;
-        const map = useGrad ? gradMap : (greyMap || gradMap);
+        const map = useGrad ? edGrad : (greyMap || gradMap);
         if (m.emissiveMap !== map) { m.emissiveMap = map; m.needsUpdate = true; }
         m.emissive.copy(useGrad ? white : accent);
-        m.emissiveIntensity = m === glassMat ? 0.22 + 1.5 * s.glass : 0.45 + 2.6 * s.glass;
+        m.emissiveIntensity = m === glassMat ? edBase + 1.5 * s.glass : edPerc + 2.6 * s.glass;
       }
-      glassLight.color.copy(useGrad ? new Color(1, 0.62, 0.42) : accent); glassLight.intensity = 1.6 * s.glass;
+      glassLight.color.copy(useGrad ? edGlow : accent); glassLight.intensity = 1.6 * s.glass;
       if (threadsMat) threadsMat.emissive.copy(HEAT).multiplyScalar(1.4 * s.heat);
       heatLight.intensity = 1.2 * s.heat;
       // -- bubbles

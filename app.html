@@ -182,6 +182,11 @@ section[data-page].on { display: block; }
 .styleswitch button { border: 0; background: none; color: var(--dim); font: 600 11.5px/1 var(--font); padding: 6px 11px; border-radius: 99px; cursor: pointer; transition: background .2s, color .2s; }
 .styleswitch button:hover { color: var(--text); }
 .styleswitch button.on { background: rgba(255,255,255,.13); color: var(--text); }
+.updatebtn { display: none; width: 100%; height: auto; padding: 9px 12px; flex: none; margin: 0 0 10px; flex-direction: column; align-items: stretch; gap: 7px; text-align: left; }
+.updatebtn.on { display: flex; }
+.updatebtn .bar { height: 4px; border-radius: 4px; background: rgba(0,0,0,.25); overflow: hidden; display: none; }
+.updatebtn.busy .bar { display: block; }
+.updatebtn .bar i { display: block; height: 100%; width: 0; background: currentColor; transition: width .25s; }
 #rig3dDash { position: absolute; inset: 0; width: 100%; height: 100%; display: none; z-index: 1; transition: opacity .6s, filter .6s; }
 .rigbox.s3d #rig3dDash { display: block; }
 .rigbox.s3d .rigwrap, .rigbox.s3d .floor { display: none; }
@@ -379,6 +384,7 @@ pre.log { margin: 14px 0 0; height: 470px; overflow: auto; padding: 14px 16px; b
 <aside class="side">
   <div class="brand"><img src="/icon.png" alt=""><div><b>Puffco Monitor</b><span id="ver">v2</span></div></div>
   <div class="devchip" id="devchip"><span class="dot"></span><div style="min-width:0"><div class="n" id="devName">No rig</div><div class="s" id="devState">Not connected</div></div><div class="bat num" id="devBat"></div></div>
+  <button class="btn primary updatebtn" id="updateBtn"><span></span><div class="bar"><i></i></div></button>
   <nav id="nav">
     <button data-go="dashboard" class="on"><svg class="i"><use href="#i-dash"/></svg>Dashboard</button>
     <button data-go="profiles"><svg class="i"><use href="#i-prof"/></svg>Heat profiles</button>
@@ -563,6 +569,7 @@ function setSetting(store, k, v) {
   sendTimers[store + k] = setTimeout(() => api(store === 'ov' ? '/api/ov' : '/api/cfg', { [k]: v }), 90);
   refreshConds();
   if (store === 'ov' && (k === 'light' || k === 'edition')) applyAccent();
+  if (store === 'ov' && k === 'edition3d') delete pending['ovedition'];      // the app picks the matching photo
   if (store === 'cfg' && k === 'units') renderAll();
 }
 
@@ -682,13 +689,46 @@ function renderSide() {
   $('#phasePill').style.color = col;
   $('#ver').textContent = 'v' + S.version + (S.frozen ? '' : ' · source');
   $('#noBt').style.display = S.bleak ? 'none' : '';
+  renderUpdate();
 }
+// ------------------------------------------------------------- updates ---
+let updateAsked = false, updateErr = '';
+async function installUpdate() {
+  const r = await api('/api/do', { a: 'install_update' });
+  if (r && r.ok === false) toast(r.error);
+}
+function askUpdate() {
+  const u = S.update; if (!u) return;
+  dialog(`<h2>Puffco Monitor ${esc(u.version)} is out</h2><p>You have ${esc(S.version)}. ${u.installs
+    ? 'It downloads, then the app restarts by itself. The rig and the OBS overlay drop out for a few seconds. Your history and settings stay.'
+    : S.frozen ? 'This one has to be downloaded from GitHub.' : 'You\'re running from source, so update with git pull.'}</p>
+    <p><a href="#" id="updNotes">See what's new</a></p>`, installUpdate, u.installs ? 'Update now' : 'Open GitHub');
+  $('#dialog [data-x]').textContent = 'Later';
+  $('#updNotes').onclick = e => { e.preventDefault(); act('open_update'); };
+}
+function renderUpdate() {
+  const b = $('#updateBtn'), u = S.update, st = S.update_state || { phase: 'idle' };
+  const busy = st.phase === 'downloading' || st.phase === 'installing';
+  b.classList.toggle('on', !!u); b.classList.toggle('busy', busy); b.disabled = busy;
+  if (!u) return;
+  b.querySelector('span').textContent = st.phase === 'downloading' ? `Downloading ${u.version}… ${Math.round((st.progress || 0) * 100)}%`
+    : st.phase === 'installing' ? 'Restarting…' : st.phase === 'error' ? 'Update failed: try again' : `Update to ${u.version}`;
+  b.querySelector('i').style.width = (st.phase === 'installing' ? 100 : (st.progress || 0) * 100) + '%';
+  if (st.phase === 'error' && st.message !== updateErr) { updateErr = st.message; toast(st.message, 8000); }
+  if (st.phase !== 'error') updateErr = '';
+  // the pop-up shows once per version, and never on top of another dialog
+  if (!u.told && !updateAsked && appShown && !document.hidden && !$('#modal').classList.contains('on')) {
+    updateAsked = true; act('update_told'); askUpdate();
+  }
+}
+$('#updateBtn').onclick = askUpdate;
 $('#scanBtn').onclick = () => { act('scan'); toast('Scanning for rigs - wake yours with a press of the button.'); };
 $('#connBtn').onclick = () => S.link !== 'off' ? act('disconnect') : act('connect', { index: +$('#devSel').value || 0 });
 $('#trayBtn').onclick = () => act('hide');
 
 // ---------------------------------------------------- dashboard 3D rig ---
 // the same 3D renderer as the overlay, using the overlay's angle, motion and reaction settings
+let d3Eds = null;
 let d3 = null, d3Loading = false, d3Failed = false, d3Last = performance.now(), d3Key = '', d3Acc = 0;
 const D3_FPS = 30;                 // plenty for a card on the dashboard, and easy on the GPU
 $$('#dashStyle button').forEach(b => b.onclick = () => { setSetting('cfg', 'dash_style', b.dataset.v); syncDashStyle(); });
@@ -700,6 +740,7 @@ function syncDashStyle() {
   if (want) ensureDash3d();
   const q = S.cfg.dash_q3d || 'balanced';
   if (d3 && d3.quality !== q) { d3.setQuality(q); d3Key = ''; }
+  if (d3 && d3Eds) { const e = d3Eds.find(x => x.id === S.ov.edition3d) || d3Eds[0]; if (d3.edition !== e.id) d3.setEdition(e); }
 }
 async function ensureDash3d() {
   if (d3 || d3Loading || d3Failed) return;
@@ -708,6 +749,7 @@ async function ensureDash3d() {
     const mod = await import('/rig3d.js');
     d3 = await mod.createRig3D($('#rig3dDash'), '/models/' + encodeURIComponent(S.ov.model3d || 'peak_pro_hd.glb'),
                                { quality: S.cfg.dash_q3d || 'balanced' });
+    d3Eds = await mod.loadEditions();
     requestAnimationFrame(d3Loop);
   } catch (e) {
     console.warn('dashboard 3D model unavailable:', e);
@@ -1024,6 +1066,7 @@ const ACTIONS = {
   clear_sessions: () => confirmAct('Clear session history?', 'Every logged session is deleted.', 'clear_sessions', 'Clear'),
   reset_overlay: () => confirmAct('Reset the overlay?', 'Every overlay setting goes back to how it started. Your edition stays the same.', 'reset_overlay', 'Reset'),
   open_folder: () => act('open_folder'),
+  check_update: () => { act('check_update'); toast('Checking for updates…', 1800); },
   quit: () => confirmAct('Quit Puffco Monitor?', 'The rig disconnects and the OBS overlay stops until you open the app again.', 'quit', 'Quit'),
 };
 function buildFields(container, fields, store, defaults) {
@@ -1139,7 +1182,7 @@ function buildOverlay() {
     foot.className = 'pagefoot';
     foot.innerHTML = '<button class="btn sm ghost">Reset this page</button>';
     foot.querySelector('button').onclick = () => {
-      const keys = fields.filter(f => f.k && f.t !== 'edition').map(f => f.k);
+      const keys = fields.filter(f => f.k && f.t !== 'edition' && f.k !== 'edition3d').map(f => f.k);
       keys.forEach(k => { S.ov[k] = SCH.ov_defaults[k]; delete pending['ov' + k]; });
       api('/api/do', { a: 'reset_keys', keys }).then(() => { syncFields(); applyAccent(); });
     };

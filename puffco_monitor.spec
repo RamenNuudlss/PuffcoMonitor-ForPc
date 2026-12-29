@@ -3,10 +3,10 @@
 import os
 from PyInstaller.utils.hooks import collect_submodules
 
-hiddenimports = ['add_rig'] + collect_submodules('bleak.backends.winrt')
+hiddenimports = ['add_rig', 'updates'] + collect_submodules('bleak.backends.winrt')
 
 datas = [('app.html', '.'), ('overlay.html', '.'), ('icon.png', '.'), ('icon.ico', '.'),
-         ('rig3d.js', '.'), ('vendor', 'vendor'), ('models', 'models')]   # the 3D style
+         ('rig3d.js', '.'), ('editions.json', '.'), ('vendor', 'vendor'), ('models', 'models')]   # the 3D style
 if os.path.isdir('rigs'):
     datas.append(('rigs', 'rigs'))      # default editions, copied next to the exe on first run
 
